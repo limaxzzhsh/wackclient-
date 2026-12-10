@@ -16,6 +16,9 @@ jobs:
           cp Main.kt app/src/main/java/com/wack/client/Main.kt
           cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           cp app-build.gradle.kts app/build.gradle.kts
+          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/drawable-nodpi
+          cp ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp logo.jpg app/src/main/res/drawable-nodpi/logo.jpg
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
