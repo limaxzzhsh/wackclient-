@@ -11,6 +11,7 @@
     </queries>
 
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="Wack Client"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
@@ -30,5 +31,4 @@
                 android:value="HUD overlay shown over the game" />
         </service>
     </application>
-  
 </manifest>

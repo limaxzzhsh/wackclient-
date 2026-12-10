@@ -28,12 +28,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -47,7 +48,7 @@ const val MC_PACKAGE = "com.mojang.minecraftpe"
 
 // (nome na tela, chave salva, ligado por padrão)
 val MODULES = listOf(
-    Triple("FPS (taxa de atualização da tela)", "fps", true),
+    Triple("CPS (cliques por segundo)", "cps", true),
     Triple("Relógio", "clock", true),
     Triple("Bateria", "battery", true),
     Triple("RAM livre", "ram", false),
@@ -73,14 +74,14 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
-            setPadding(dp(24), dp(40), dp(24), dp(32))
+            setPadding(dp(24), dp(24), dp(24), dp(32))
         }
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.logo); adjustViewBounds = true
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(TextView(this).apply {
-            text = "WACK CLIENT"; textSize = 28f; setTextColor(red); typeface = Typeface.DEFAULT_BOLD
-        })
-        root.addView(TextView(this).apply {
-            text = "Minecraft Bedrock • Android"; setTextColor(Color.GRAY)
-        })
+            text = "Minecraft Bedrock • Android"; setTextColor(Color.GRAY); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val playBtn = Button(this).apply {
             text = "▶  JOGAR"; textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
@@ -109,10 +110,21 @@ class MainActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "Como funciona: o Wack Client mostra um HUD por cima do Minecraft (sem modificar o jogo). " +
-                "O \"FPS\" é a taxa de atualização da tela (o Android não deixa um app ler o FPS interno de outro)."
+            text = "OTIMIZAÇÃO (dentro do Minecraft)\n\n" +
+                "• Vídeo → Distância de renderização: 6 a 8 chunks\n" +
+                "• Desligue Gráficos bonitos, Céus bonitos e Iluminação suave (os nomes mudam por versão)\n" +
+                "• Sua tela é de 60 Hz: ela nunca mostra mais que 60 FPS. Deixe o limite/VSync em 60\n" +
+                "• Feche os outros apps antes de jogar e desligue a economia de bateria\n" +
+                "• Evite deixar o celular esquentar (calor derruba o FPS)"
+            setTextColor(Color.rgb(200, 200, 205)); textSize = 13f
+            setBackgroundColor(Color.rgb(28, 28, 34)); setPadding(dp(14), dp(12), dp(14), dp(12))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+
+        root.addView(TextView(this).apply {
+            text = "O Wack Client no Android mostra um HUD por cima do jogo, sem modificar o Minecraft. " +
+                "O CPS é experimental: só conta toques que começam sem outro dedo na tela."
             setTextColor(Color.GRAY); textSize = 12f
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(28) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
 
         setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(root) })
     }
@@ -147,6 +159,14 @@ class CrosshairView(c: Context) : View(c) {
     }
 }
 
+// Janela de 1x1 pixel que recebe ACTION_OUTSIDE a cada toque fora dela (usado para contar CPS).
+class TouchCounterView(c: Context, private val onTap: () -> Unit) : View(c) {
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_OUTSIDE) onTap()
+        return false
+    }
+}
+
 class OverlayService : Service() {
     companion object { const val ACTION_STOP = "com.wack.client.STOP" }
 
@@ -155,18 +175,11 @@ class OverlayService : Service() {
     private var cross: CrosshairView? = null
     private val handler = Handler(Looper.getMainLooper())
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    private var frames = 0
-    private var fps = 0
-    private var lastT = 0L
+    private var touchView: TouchCounterView? = null
+    private val taps = ArrayDeque<Long>()
 
-    private val frameCb = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            frames++
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-    }
     private val tick = object : Runnable {
-        override fun run() { update(); handler.postDelayed(this, 500) }
+        override fun run() { update(); handler.postDelayed(this, 250) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -222,23 +235,30 @@ class OverlayService : Service() {
             val c = CrosshairView(this)
             wm.addView(c, params(dp(40), dp(40), Gravity.CENTER))
             cross = c
+
+            val tv = TouchCounterView(this) { taps.addLast(SystemClock.elapsedRealtime()) }
+            wm.addView(tv, WindowManager.LayoutParams(
+                1, 1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START })
+            touchView = tv
         } catch (e: Exception) {
             Toast.makeText(this, "Sem permissão para sobrepor apps", Toast.LENGTH_LONG).show()
             stopSelf(); return
         }
-        lastT = SystemClock.elapsedRealtime()
-        Choreographer.getInstance().postFrameCallback(frameCb)
         handler.post(tick)
     }
 
     private fun update() {
         val now = SystemClock.elapsedRealtime()
-        val dt = (now - lastT).coerceAtLeast(1)
-        fps = (frames * 1000L / dt).toInt()
-        frames = 0; lastT = now
+        while (taps.isNotEmpty() && now - taps.first() > 1000) taps.removeFirst()
 
         val lines = ArrayList<String>()
-        if (Prefs.get(this, "fps", true)) lines.add("FPS: $fps")
+        if (Prefs.get(this, "cps", true)) lines.add("CPS: ${taps.size}")
         if (Prefs.get(this, "clock", true)) lines.add(timeFmt.format(Date()))
         if (Prefs.get(this, "battery", true)) {
             val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -260,10 +280,10 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
-        Choreographer.getInstance().removeFrameCallback(frameCb)
         try { hud?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { cross?.let { wm.removeView(it) } } catch (_: Exception) {}
-        hud = null; cross = null
+        try { touchView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        hud = null; cross = null; touchView = null
         super.onDestroy()
     }
 }
